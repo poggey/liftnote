@@ -114,6 +114,12 @@ body.kp-open #main { padding-bottom: 360px; }
 .line.on .lab { color: var(--accent); }
 .line.fresh .tok { background: var(--accent-soft); border-radius: 6px; padding: 0 4px; margin: 0 -4px; }
 .tok.sp { width: 0; }
+.tok.wu { color: var(--muted); font-weight: 500; position: relative; }
+.tok small { display: block; font-size: 9px; font-weight: 650; letter-spacing: .02em; color: var(--muted); line-height: 1; margin-top: -2px; text-transform: lowercase; }
+.k.on { background: var(--accent-soft); color: var(--accent); }
+.wu-hint { display: flex; align-items: center; gap: 8px; width: 100%; margin: 2px 0 6px; padding: 8px 10px; border-radius: 10px; background: var(--soft); font-size: 13px; color: var(--muted); text-align: left; font-variant-numeric: tabular-nums; }
+.wu-hint span { margin-left: auto; color: var(--accent); font-weight: 650; }
+.bars .neg { background: var(--down); opacity: .7; }
 .caret { width: 2px; height: 24px; background: var(--accent); border-radius: 1px; animation: blink 1s steps(1) infinite; margin-left: -10px; }
 .tok + .caret { margin-left: -12px; }
 .vals > .caret:first-child { margin-left: 0; }
@@ -259,11 +265,20 @@ const Core = (() => {
     }
     return out;
   };
+  // reps tokens: "12" is a working set, "w10" is a warm-up set
+  const repTokens = (txt) => {
+    const out = [];
+    for (const t of String(txt || '').toLowerCase().replace(/,/g, ' ').split(/\s+/)) {
+      const m = t.match(/^(w)?(\d+(?:\.\d+)?)$/); if (!m) continue;
+      out.push(m[1] ? { r: Math.round(+m[2]), wu: true } : { r: Math.round(+m[2]) });
+    }
+    return out;
+  };
   const combine = (wText, rText, fallbackW) => {
     let ws = numTokens(wText, true);
-    const rs = numTokens(rText, false).map((r) => Math.round(r));
+    const rs = repTokens(rText);
     if (!ws.length && fallbackW != null) ws = [fallbackW];
-    return rs.map((r, i) => ({ w: ws.length ? (i < ws.length ? ws[i] : ws[ws.length - 1]) : 0, r }));
+    return rs.map((t, i) => ({ w: ws.length ? (i < ws.length ? ws[i] : ws[ws.length - 1]) : 0, ...t }));
   };
   const setsOf = (entry) => combine(entry.w, entry.r, null).filter((s) => s.r > 0);
   // compress weights for display: 35 35 35 -> "35", 30 40 40 -> "30 40"
@@ -272,7 +287,8 @@ const Core = (() => {
     while (ws.length > 1 && ws[ws.length - 1] === ws[ws.length - 2]) ws.pop();
     return ws.map(fmt).join(' ');
   };
-  const setsToEntryText = (sets) => ({ w: compressWeights(sets), r: sets.map((s) => s.r).join(' ') });
+  const setsToEntryText = (sets) => ({ w: compressWeights(sets), r: sets.map((s) => (s.wu ? 'w' : '') + s.r).join(' ') });
+  const working = (sets) => sets.filter((s) => !s.wu);
 
   // ---------------------------------------------------------------- exercise names
   const TYPO = {
@@ -440,7 +456,7 @@ const Core = (() => {
 
   // ---------------------------------------------------------------- notes parser
   const RE_W = /^(?:weights?|wt|kg|kgs|lbs?|w)\b\s*[:=\-]?\s*(.*)$/i;
-  const RE_R = /^(?:reps?|r)\s*[:=\-]?\s*([\d\s,.]*)$/i;
+  const RE_R = /^(?:reps?|r)\s*[:=\-]?\s*((?:w?[\d.]+[\s,]*)*)$/i;
   const RE_PAIR = /(\d+(?:\.\d+)?|bar)\s*(?:kg|kgs|lbs?)?\s*[x×*]\s*(\d+)/gi;
   const RE_SXR_AT = /^(\d+)\s*[x×]\s*(\d+)\s*(?:@|at)\s*(\d+(?:\.\d+)?)/i;
   const RE_W_COLON = /^(\d+(?:\.\d+)?|bar)\s*(?:kg|kgs|lbs?)?\s*[:|]\s*([\d\s,]+)$/i;
@@ -478,9 +494,9 @@ const Core = (() => {
         if (e.rTok.length && e.wTok.length > e.rTok.length) e.warn.push(`${e.wTok.length} weights but ${e.rTok.length} reps; extra weights ignored`);
         if (!e.rTok.length) e.warn.push('weights but no reps');
         if (e.rTok.length && !e.wTok.length && !sets.length) e.warn.push('no weight given (counted as 0)');
-        e.rTok.forEach((r) => { if (r > 50) e.warn.push(`${r} reps looks like a typo`); });
+        e.rTok.forEach((t) => { if (t.r > 50) e.warn.push(`${t.r} reps looks like a typo`); });
         const ws = e.wTok.length ? e.wTok : [0];
-        sets = sets.concat(e.rTok.map((r, i) => ({ w: i < ws.length ? ws[i] : ws[ws.length - 1], r: Math.round(r) })));
+        sets = sets.concat(e.rTok.map((t, i) => ({ w: i < ws.length ? ws[i] : ws[ws.length - 1], ...t })));
       }
       if (!sets.length && !e.note) e.note = '';
       cur.entries.push({ name: e.name, sets, note: e.note, warn: e.warn });
@@ -501,7 +517,7 @@ const Core = (() => {
       if (!cur) newSession(null, '');
       if (!entry) entry = { name: 'Unnamed exercise', wTok: [], rTok: [], sets: [], note: '', warn: ['no exercise name'] };
       if (c.t === 'w') { if (entry.wTok.length && entry.rTok.length) { const n = entry.name; finishEntry(); entry = { name: n, wTok: [], rTok: [], sets: [], note: '', warn: [] }; } entry.wTok.push(...numTokens(c.v, true)); }
-      else if (c.t === 'r') entry.rTok.push(...numTokens(c.v));
+      else if (c.t === 'r') entry.rTok.push(...repTokens(c.v));
       else if (c.t === 'sets') entry.sets.push(...c.sets);
     }
     finishEntry();
@@ -548,7 +564,6 @@ const Core = (() => {
     const sessions = []; const byKey = new Map(); let hasDates = false;
     for (const r of rows.slice(1)) {
       const name = (r[iEx] || '').trim(); if (!name) continue;
-      if (iType >= 0 && /warm/i.test(r[iType] || '')) continue;
       const dRaw = iDate >= 0 ? r[iDate] : ''; const date = parseAnyDate(dRaw, opts);
       if (date) hasDates = true;
       const sKey = (iDate >= 0 ? (dRaw || '').slice(0, 16) : '') + '|' + (iSess >= 0 ? r[iSess] : '');
@@ -557,7 +572,7 @@ const Core = (() => {
       let e = s._ex.get(name.toLowerCase());
       if (!e) { e = { name, sets: [], note: '', warn: [] }; s._ex.set(name.toLowerCase(), e); s.entries.push(e); }
       const reps = parseFloat(r[iR]); const w = iW >= 0 ? parseFloat(String(r[iW]).replace(/[^\d.]/g, '')) : 0;
-      if (reps > 0) e.sets.push({ w: isNaN(w) ? 0 : w, r: Math.round(reps) });
+      if (reps > 0) e.sets.push(iType >= 0 && /warm/i.test(r[iType] || '') ? { w: isNaN(w) ? 0 : w, r: Math.round(reps), wu: true } : { w: isNaN(w) ? 0 : w, r: Math.round(reps) });
       else if ((iDist >= 0 && +r[iDist]) || (iDur >= 0 && +r[iDur])) e.note = [iDist >= 0 && +r[iDist] ? `${r[iDist]} km` : '', iDur >= 0 && +r[iDur] ? `${Math.round(r[iDur] / 60)} min` : ''].filter(Boolean).join(' ');
       if (iNote >= 0 && r[iNote] && !e.note) e.note = r[iNote];
     }
@@ -605,7 +620,8 @@ const Core = (() => {
   ];
   // the heaviest group of sets is the work; lighter sets first are warm-ups
   const workingSets = (sets) => {
-    const s = sets.filter((x) => x.r > 0);
+    let s = sets.filter((x) => x.r > 0 && !x.wu);
+    if (!s.length) s = sets.filter((x) => x.r > 0);
     if (!s.length) return { W: 0, reps: [], all: [] };
     const maxW = Math.max(...s.map((x) => x.w));
     if (maxW === 0) return { W: 0, reps: s.map((x) => x.r), all: s };
@@ -614,7 +630,7 @@ const Core = (() => {
     const W = [...tally.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
     return { W, reps: s.filter((x) => x.w === W).map((x) => x.r), all: work };
   };
-  const bestSet = (sets) => sets.reduce((b, s) => (!b || e1rm(s.w, s.r) > e1rm(b.w, b.r) || (s.w === 0 && b.w === 0 && s.r > b.r) ? s : b), null);
+  const bestSet = (sets) => (working(sets).length ? working(sets) : sets).reduce((b, s) => (!b || e1rm(s.w, s.r) > e1rm(b.w, b.r) || (s.w === 0 && b.w === 0 && s.r > b.r) ? s : b), null);
   // weight step: smallest common jump seen in this exercise's history, else equipment default
   const inferStep = (ex, hist) => {
     if (ex && ex.step) return ex.step;
@@ -669,10 +685,18 @@ const Core = (() => {
     return { ...base, status: 'stay', weight: W, targets, reason, nWork };
   };
 
+  // a simple ramp before the first heavy lift: ~50% x 8, ~75% x 3 (rounded to the machine's step)
+  const warmupRamp = (W, step) => {
+    if (!W || W < 15) return [];
+    const st = step || 2.5; const rnd = (x) => Math.max(st, Math.round(x / st) * st);
+    const out = []; for (const [f, r] of [[0.5, 8], [0.75, 3]]) { const w = rnd(W * f); if (w < W && !out.some((o) => o.w === w)) out.push({ w, r }); }
+    return out;
+  };
+
   // per-session best e1RM series, PRs, stall detection
   const exerciseStats = (hist) => {
     const series = hist.filter((h) => h.sets.some((s) => s.r > 0)).map((h) => {
-      const b = bestSet(h.sets); return { date: h.date, est: h.est, sessionId: h.sessionId, e1rm: round(e1rm(b.w, b.r) || b.r, 1), best: b, maxW: Math.max(...h.sets.map((s) => s.w)), vol: h.sets.reduce((a, s) => a + s.w * s.r, 0), sets: h.sets };
+      const b = bestSet(h.sets); return { date: h.date, est: h.est, sessionId: h.sessionId, e1rm: round(e1rm(b.w, b.r) || b.r, 1), best: b, maxW: Math.max(...h.sets.map((s) => s.w)), vol: working(h.sets).reduce((a, s) => a + s.w * s.r, 0), sets: h.sets };
     });
     if (!series.length) return { series, n: 0 };
     const allBest = series.reduce((b, s) => (s.e1rm > b.e1rm ? s : b));
@@ -689,8 +713,8 @@ const Core = (() => {
 
   // compare a new session's sets with history to find PRs
   const findPRs = (sets, hist) => {
-    const prs = []; if (!sets.length) return prs;
-    const past = hist.flatMap((h) => h.sets);
+    const prs = []; sets = working(sets); if (!sets.length) return prs;
+    const past = hist.flatMap((h) => working(h.sets));
     if (!past.length) return prs;
     const pastE = Math.max(...past.map((s) => e1rm(s.w, s.r)));
     const pastW = Math.max(...past.map((s) => s.w));
@@ -747,7 +771,7 @@ const Core = (() => {
 
   return {
     uid, round, fmt, e1rm, isoDate, parseISO, addDays, daysBetween, titleCase,
-    numTokens, combine, setsOf, setsToEntryText, compressWeights,
+    numTokens, repTokens, combine, setsOf, working, warmupRamp, setsToEntryText, compressWeights,
     tokens, nameKey, similarity, prettyName, matchExercise, searchExercises, GROUPS, inferGroup, inferEquip, newExercise, DEFAULT_STEP,
     parseDateLine, parseNotes, sessionToText, parseCSV, parseAny, looksCSV, assignDates, groupImportNames,
     PRESETS, workingSets, bestSet, inferStep, suggest, exerciseStats, findPRs, dayType, buildRoutine,
@@ -793,6 +817,7 @@ if (typeof module !== 'undefined') module.exports = Core;
     }
     return out;
   };
+  const nWork = (e) => C.working(C.setsOf(e)).length;
   const suggestFor = (exId, excludeSid) => C.suggest(exById(exId), histFor(exId, excludeSid), rangeFor(exId), prof().sets);
 
   // ------------------------------------------------------------------ text helpers
@@ -894,8 +919,9 @@ if (typeof module !== 'undefined') module.exports = Core;
     }
     s.end = now(); delete db.active[prof().id]; save();
     const prs = []; let sets = 0, vol = 0;
-    s.entries.forEach((e) => { const st = C.setsOf(e); sets += st.length; vol += st.reduce((a, x) => a + x.w * x.r, 0); C.findPRs(st, histFor(e.exId, s.id)).forEach((p) => prs.push({ name: exById(e.exId)?.name, ...p })); });
-    ui.sheet = { kind: 'summary', sid: s.id, prs, sets, vol, mins: Math.round((s.end - s.start) / 60000) };
+    let wus = 0;
+    s.entries.forEach((e) => { const all = C.setsOf(e); const st = C.working(all); wus += all.length - st.length; sets += st.length; vol += st.reduce((a, x) => a + x.w * x.r, 0); C.findPRs(st, histFor(e.exId, s.id)).forEach((p) => prs.push({ name: exById(e.exId)?.name, ...p })); });
+    ui.sheet = { kind: 'summary', sid: s.id, prs, sets, wus, vol, mins: Math.round((s.end - s.start) / 60000) };
     go('today', {}, true);
   };
 
@@ -942,7 +968,7 @@ if (typeof module !== 'undefined') module.exports = Core;
     const act = activeSession(); const ss = mySessions(); const nd = nextDay(); const r = prof().routine;
     let h = `<header class="top"><div><h1>Today</h1><div class="sub">${longDate(today())}</div></div>${avatar()}</header>`;
     if (act) {
-      const n = act.entries.reduce((a, e) => a + C.setsOf(e).length, 0);
+      const n = act.entries.reduce((a, e) => a + nWork(e), 0);
       h += `<section class="card hero"><div class="kicker">In progress</div><h2>${esc(act.day)}</h2><div class="muted">${Math.round((now() - act.start) / 60000)} min · ${n} sets logged</div><button class="btn primary wide" data-act="open" data-sid="${act.id}">Resume workout</button></section>`;
     } else if (nd) {
       const rows = nd.exIds.filter(exById).map((id) => { const sg = suggestFor(id); return `<div class="plan-row"><span>${esc(exById(id).name)}</span><span class="plan-t ${sg.status}">${sg.status === 'up' ? '↑ ' : ''}${esc(targetText(sg))}</span></div>`; }).join('');
@@ -960,15 +986,15 @@ if (typeof module !== 'undefined') module.exports = Core;
       const days = Array.from({ length: 7 }, (_, i) => C.addDays(today(), i - 6));
       const done = new Set(ss.map((s) => s.date));
       const week = ss.filter((s) => C.daysBetween(s.date, today()) < 7);
-      const sets = week.reduce((a, s) => a + s.entries.reduce((b, e) => b + C.setsOf(e).length, 0), 0);
+      const sets = week.reduce((a, s) => a + s.entries.reduce((b, e) => b + nWork(e), 0), 0);
       h += `<section class="card"><div class="card-title">Last 7 days</div><div class="week">${days.map((d) => `<div class="wd ${done.has(d) ? 'on' : ''}"><span>${C.parseISO(d).toLocaleDateString('en-GB', { weekday: 'narrow' })}</span><i></i></div>`).join('')}</div><div class="muted small">${week.length} workout${week.length === 1 ? '' : 's'} · ${sets} sets</div></section>`;
     }
     return h;
   };
 
-  const lineVals = (txt, ghost, editing) => {
+  const lineVals = (txt, ghost, editing, wuIdx) => {
     const t = (txt || '').trim().split(/\s+/).filter(Boolean);
-    let h = t.map((x) => `<span class="tok">${esc(x)}</span>`).join('');
+    let h = t.map((x, i) => /^w/i.test(x) ? `<span class="tok wu">${esc(x.slice(1)) || '&nbsp;'}<small>warm-up</small></span>` : `<span class="tok ${wuIdx && wuIdx.has(i) ? 'wu' : ''}">${esc(x)}</span>`).join('');
     if (editing) h += (txt.endsWith(' ') && t.length ? '<span class="tok sp"></span>' : '') + '<span class="caret"></span>';
     if (!t.length && ghost) h += `<span class="ghost">${esc(ghost)}</span>`;
     return h;
@@ -985,23 +1011,32 @@ if (typeof module !== 'undefined') module.exports = Core;
       <div class="ex-head"><div class="ex-titles"><div class="ex-name">${esc(ex.name)}</div><div class="ex-meta">${last ? `Last ${esc(setsLine(workSets(last.sets)))} · ${relDay(last.date)}` : 'First time'}</div></div><button class="icon-btn" data-act="entryMenu" data-eid="${e.id}" aria-label="Options">${icon('more')}</button></div>
       ${cardio ? '' : `<button class="target ${sg.status}" data-act="useTarget" data-eid="${e.id}">${statusPill(sg)}<span>${esc(targetText(sg))}</span></button>`}
       ${cardio && e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
-      <div class="line ${editing && ui.field === 'w' ? 'on' : ''} ${editing && ui.field === 'w' && ui.fresh ? 'fresh' : ''}" data-act="edit" data-eid="${e.id}" data-f="w"><span class="lab">${prof().unit}</span><span class="vals">${lineVals(e.w, sg.weight != null ? fmt(sg.weight) : '', editing && ui.field === 'w')}</span></div>
+      ${warmupHint(s, e, i, sg)}
+      <div class="line ${editing && ui.field === 'w' ? 'on' : ''} ${editing && ui.field === 'w' && ui.fresh ? 'fresh' : ''}" data-act="edit" data-eid="${e.id}" data-f="w"><span class="lab">${prof().unit}</span><span class="vals">${lineVals(e.w, sg.weight != null ? fmt(sg.weight) : '', editing && ui.field === 'w', new Set(sets.map((x, k) => (x.wu ? k : -1)).filter((k) => k >= 0)))}</span></div>
       <div class="line ${editing && ui.field === 'r' ? 'on' : ''}" data-act="edit" data-eid="${e.id}" data-f="r"><span class="lab">reps</span><span class="vals">${lineVals(e.r, ghostR, editing && ui.field === 'r')}</span></div>
       ${prs.length ? `<div class="prs">${prs.map((p) => `<span>★ ${esc(p.text)}</span>`).join('')}</div>` : ''}
     </section>`;
+  };
+  const warmupHint = (s, e, i, sg) => {
+    if (s.end || prof().warmups === false || (e.r || '').trim() || sg.weight == null) return '';
+    const first = s.entries.findIndex((x) => ['Chest', 'Back', 'Legs', 'Shoulders'].includes(exById(x.exId)?.group));
+    if (first !== i) return '';
+    const ramp = C.warmupRamp(sg.weight, sg.step);
+    if (!ramp.length) return '';
+    return `<button class="wu-hint" data-act="addWarmup" data-eid="${e.id}">Warm-up first: ${ramp.map((x) => `${fmt(x.w)}×${x.r}`).join(' · ')} <span>Add</span></button>`;
   };
   const workSets = (sets) => { const w = C.workingSets(sets); return w.all.length ? w.all : sets; };
 
   const vWorkout = () => {
     const s = sessById(ui.sid); if (!s) return vToday();
     const active = !s.end;
-    const nSets = s.entries.reduce((a, e) => a + C.setsOf(e).length, 0);
+    const nSets = s.entries.reduce((a, e) => a + nWork(e), 0);
     let h = `<header class="top bar"><button class="icon-btn" data-act="back" aria-label="Back">${icon('back')}</button>
-      <div class="ttl"><button class="day-btn" data-act="dayMenu">${esc(s.day)}</button><div class="sub">${active ? `<span id="elapsed">${elapsed(s)}</span> · ${nSets} sets` : `${s.est ? '~' : ''}${longDate(s.date)}`}</div></div>
+      <div class="ttl"><button class="day-btn" data-act="dayMenu">${esc(s.day)}</button><div class="sub">${active ? `<span id="elapsed">${elapsed(s)}</span> · <span id="nsets">${nSets}</span> sets` : `${s.est ? '~' : ''}${longDate(s.date)}`}</div></div>
       <button class="icon-btn ${ui.notes ? 'on' : ''}" data-act="toggleNotes" aria-label="Notes view">${icon(ui.notes ? 'cards' : 'notes')}</button></header>`;
     h += `<div id="rest"></div>`;
     if (ui.notes) {
-      h += `<section class="card notes"><div class="muted small">Write it like your notes: name, then <b>weight</b> and <b>reps</b> lines. 35x10 35x9 or 3x10@35 work too.</div>
+      h += `<section class="card notes"><div class="muted small">Write it like your notes: name, then <b>weight</b> and <b>reps</b> lines. 35x10 35x9 or 3x10@35 work too. Put <b>w</b> before a rep count for a warm-up set: <code>reps w10 12 11</code></div>
         <textarea id="notesText" data-input="notes" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="lat pulldown\nweight 35\nreps 12 10 9">${esc(ui.notesText)}</textarea><div id="notesPreview">${notesPreview()}</div>
         <button class="btn primary wide" data-act="toggleNotes">Done</button></section>`;
     } else {
@@ -1029,7 +1064,7 @@ if (typeof module !== 'undefined') module.exports = Core;
     for (const s of ss) {
       const m = C.parseISO(s.date).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
       if (m !== month) { h += `<div class="month">${m}</div>`; month = m; }
-      const n = s.entries.reduce((a, e) => a + C.setsOf(e).length, 0);
+      const n = s.entries.reduce((a, e) => a + nWork(e), 0);
       const d = C.parseISO(s.date);
       h += `<button class="hrow" data-act="open" data-sid="${s.id}"><div class="hdate"><b>${s.est ? '~' : ''}${d.getDate()}</b><span>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</span></div><div class="hmain"><div class="hday">${esc(s.day)}</div><div class="muted small ell">${esc(s.entries.map((e) => exById(e.exId)?.name).filter(Boolean).join(', '))}</div></div><div class="hn">${n}<span>sets</span></div></button>`;
     }
@@ -1044,9 +1079,10 @@ if (typeof module !== 'undefined') module.exports = Core;
   };
   const vProgress = () => {
     let h = `<header class="top"><div><h1>Progress</h1><div class="sub">Est. 1RM = weight × (1 + reps ÷ 30)</div></div>${avatar()}</header>
-      <div class="seg"><button class="${ui.progTab === 'ex' ? 'on' : ''}" data-act="progTab" data-t="ex">Exercises</button><button class="${ui.progTab === 'mu' ? 'on' : ''}" data-act="progTab" data-t="mu">Muscles</button></div>`;
+      <div class="seg"><button class="${ui.progTab === 'ex' ? 'on' : ''}" data-act="progTab" data-t="ex">Exercises</button><button class="${ui.progTab === 'mu' ? 'on' : ''}" data-act="progTab" data-t="mu">Muscles</button><button class="${ui.progTab === 'pa' ? 'on' : ''}" data-act="progTab" data-t="pa">Patterns</button></div>`;
     const ss = mySessions();
     if (!ss.length) return h + `<section class="card"><p class="muted">Log a few workouts and your trends show up here.</p></section>`;
+    if (ui.progTab === 'pa') return h + vRest() + vOrder();
     if (ui.progTab === 'ex') {
       const lastDone = {};
       ss.forEach((s) => s.entries.forEach((e) => { lastDone[e.exId] = s.date; }));
@@ -1060,7 +1096,7 @@ if (typeof module !== 'undefined') module.exports = Core;
     } else {
       const end = today();
       const win = (a, b) => ss.filter((s) => { const d = C.daysBetween(s.date, end); return d >= a && d < b; });
-      const count = (list) => { const c = {}; list.forEach((s) => s.entries.forEach((e) => { const g = exById(e.exId)?.group || 'Other'; if (g === 'Cardio') return; c[g] = (c[g] || 0) + C.setsOf(e).length; })); return c; };
+      const count = (list) => { const c = {}; list.forEach((s) => s.entries.forEach((e) => { const g = exById(e.exId)?.group || 'Other'; if (g === 'Cardio') return; c[g] = (c[g] || 0) + nWork(e); })); return c; };
       const w1 = count(win(0, 7)), w4 = count(win(0, 28));
       const groups = C.GROUPS.filter((g) => g !== 'Cardio' && (w1[g] || w4[g]));
       const mx = Math.max(10, ...groups.map((g) => Math.max(w1[g] || 0, (w4[g] || 0) / 4)));
@@ -1071,6 +1107,62 @@ if (typeof module !== 'undefined') module.exports = Core;
         <section class="card"><div class="card-title">Last trained</div>${Object.entries(lastBy).filter(([g]) => g !== 'Other').sort((a, b) => (a[1] > b[1] ? 1 : -1)).map(([g, d]) => `<div class="kv"><span>${g}</span><span class="muted">${relDay(d)}</span></div>`).join('')}</section>`;
     }
     return h;
+  };
+
+  // rest between sets at the same weight vs reps kept on the next set
+  const restPairs = () => {
+    const out = [];
+    for (const s of mySessions()) for (const e of s.entries) {
+      if (!e.t) continue; const sets = C.setsOf(e);
+      for (let i = 1; i < sets.length; i++) {
+        const a = sets[i - 1], b = sets[i];
+        if (a.wu || b.wu || a.w !== b.w || !a.r || !e.t[i] || !e.t[i - 1]) continue;
+        const sec = (e.t[i] - e.t[i - 1]) / 1000;
+        if (sec >= 20 && sec <= 600) out.push({ sec, kept: b.r / a.r, drop: a.r - b.r });
+      }
+    }
+    return out;
+  };
+  const vRest = () => {
+    const pr = restPairs(); const need = 20;
+    let h = `<section class="card"><div class="card-title">Rest between sets</div>`;
+    if (pr.length < need) {
+      return h + `<p class="muted small">Once you've logged ${need} pairs of sets at the same weight using the keypad, this shows how many reps you keep on the next set depending on how long you rested. You have ${pr.length} so far.</p><div class="bars"><div class="b1" style="width:${(pr.length / need) * 100}%"></div></div><p class="muted small">Time is measured from entering one set to entering the next, so enter each set as you finish it.</p></section>`;
+    }
+    const bins = [[20, 75, 'Under 1:15'], [75, 120, '1:15–2:00'], [120, 180, '2:00–3:00'], [180, 601, 'Over 3:00']];
+    const rows = bins.map(([a, b, l]) => { const xs = pr.filter((x) => x.sec >= a && x.sec < b); return { l, n: xs.length, kept: xs.length ? xs.reduce((u, x) => u + x.kept, 0) / xs.length : null, drop: xs.length ? xs.reduce((u, x) => u + x.drop, 0) / xs.length : null }; });
+    // least-squares slope: reps lost per extra minute of rest
+    const mx = pr.reduce((a, x) => a + x.sec, 0) / pr.length, my = pr.reduce((a, x) => a + x.drop, 0) / pr.length;
+    const sxx = pr.reduce((a, x) => a + (x.sec - mx) ** 2, 0), sxy = pr.reduce((a, x) => a + (x.sec - mx) * (x.drop - my), 0);
+    const slope = sxx ? (sxy / sxx) * 60 : 0;
+    const valid = rows.filter((r) => r.n >= 5); const best = valid.length ? Math.max(...valid.map((r) => r.kept)) : null;
+    const rec = valid.find((r) => r.kept >= best - 0.03);
+    h += rows.map((r) => `<div class="mrow"><span style="width:96px">${r.l}</span><div class="bars"><div class="b1" style="width:${r.kept ? Math.max(2, r.kept * 100) : 0}%"></div></div><span class="num" style="width:auto">${r.kept == null ? '–' : Math.round(r.kept * 100) + '%'} <span class="muted small">n=${r.n}</span></span></div>`).join('');
+    h += `<p class="muted small">Bars show the share of reps you kept on the next set at the same weight. From ${pr.length} pairs, ${Math.abs(slope) < 0.15 ? 'rest length made almost no difference to your next set' : slope < 0 ? `each extra minute of rest kept about ${Math.abs(slope).toFixed(1)} more reps on the next set` : `longer rest went with slightly fewer reps (${slope.toFixed(1)} per minute), the reverse of what you'd expect, so treat it with caution`}.</p>`;
+    if (rec) h += `<div class="insight good"><span class="dot"></span><span>Resting <b>${rec.l.toLowerCase()}</b> keeps you within 3% of your best. Resting longer than that buys little.</span></div>`;
+    return h + '</section>';
+  };
+  // exercise order: how each lift goes when done 1st, 2nd, 3rd… compared with its own average
+  const vOrder = () => {
+    const ss = mySessions(); const by = {}; const recs = [];
+    for (const s of ss) {
+      let pos = 0;
+      for (const e of s.entries) {
+        const ex = exById(e.exId); const w = C.working(C.setsOf(e)); if (!ex || ex.group === 'Cardio' || !w.length) continue;
+        pos++; const b = C.bestSet(w); const v = C.e1rm(b.w, b.r); if (!v) continue;
+        (by[e.exId] = by[e.exId] || []).push(v); recs.push({ id: e.exId, pos: Math.min(pos, 4), v });
+      }
+    }
+    const usable = recs.filter((r) => by[r.id].length >= 3 && new Set(recs.filter((x) => x.id === r.id).map((x) => x.pos)).size >= 2);
+    let h = `<section class="card"><div class="card-title">Exercise order</div>`;
+    if (usable.length < 15) return h + `<p class="muted small">Needs more workouts where the same lift is done at different points in the session.</p></section>`;
+    const mean = (a) => a.reduce((u, x) => u + x, 0) / a.length;
+    const avg = Object.fromEntries(Object.entries(by).map(([k, v]) => [k, mean(v)]));
+    const rows = [1, 2, 3, 4].map((p) => { const xs = usable.filter((r) => r.pos === p).map((r) => r.v / avg[r.id] - 1); return { p, n: xs.length, d: xs.length ? mean(xs) : null }; });
+    const mxd = Math.max(0.02, ...rows.filter((r) => r.d != null).map((r) => Math.abs(r.d)));
+    h += rows.map((r) => `<div class="mrow"><span style="width:96px">${['1st', '2nd', '3rd', '4th or later'][r.p - 1]}</span><div class="bars"><div class="${r.d >= 0 ? 'b1' : 'b2 neg'}" style="width:${r.d == null ? 0 : Math.max(2, (Math.abs(r.d) / mxd) * 100)}%"></div></div><span class="num" style="width:auto">${r.d == null ? '–' : (r.d > 0 ? '+' : '') + (r.d * 100).toFixed(1) + '%'} <span class="muted small">n=${r.n}</span></span></div>`).join('');
+    h += `<p class="muted small">Each lift's best set compared with that lift's own average, by where it came in the workout. Gaps of a few percent are within normal session-to-session noise (about ±10%).</p>`;
+    return h + '</section>';
   };
 
   const chart = (series) => {
@@ -1113,6 +1205,7 @@ if (typeof module !== 'undefined') module.exports = Core;
       <section class="card"><div class="card-title">Goal for ${esc(p.name)}</div><label class="field"><span>Name</span><input value="${esc(p.name)}" data-input="pname"></label>
       <div class="presets">${C.PRESETS.map((x) => `<button class="preset ${preset && preset.id === x.id ? 'on' : ''}" data-act="preset" data-id="${x.id}"><b>${x.min}–${x.max}</b><span>${x.label}</span></button>`).join('')}</div>
       ${stepper('pmin', p.min, 'Lowest reps')}${stepper('pmax', p.max, 'Highest reps')}${stepper('psets', p.sets, 'Working sets per exercise')}${stepper('prest', `${Math.floor(p.rest / 60)}:${String(p.rest % 60).padStart(2, '0')}`, 'Rest timer')}
+      <div class="row-between"><span>Suggest a warm-up before the first heavy lift</span><div class="seg small"><button class="${prof().warmups !== false ? 'on' : ''}" data-act="warmups" data-v="1">On</button><button class="${prof().warmups === false ? 'on' : ''}" data-act="warmups" data-v="0">Off</button></div></div>
       <div class="row-between"><span>Units</span><div class="seg small"><button class="${p.unit === 'kg' ? 'on' : ''}" data-act="unit" data-u="kg">kg</button><button class="${p.unit === 'lb' ? 'on' : ''}" data-act="unit" data-u="lb">lb</button></div></div></section>
       <button class="card lrow" data-act="go" data-v="routineEdit"><div class="lmain"><div>Routine</div><div class="muted small">${p.routine.length ? esc(p.routine.map((d) => d.name).join(' → ')) : 'Not set up'}</div></div>${icon('chev')}</button>
       <button class="card lrow" data-act="go" data-v="about"><div class="lmain"><div>How the coach works</div><div class="muted small">The rules behind every suggestion</div></div>${icon('chev')}</button>
@@ -1153,6 +1246,8 @@ if (typeof module !== 'undefined') module.exports = Core;
       <h3>Moving up</h3><p>When you go up, the target reps come from your estimated 1RM: reps ≈ 30 × (1RM ÷ new weight − 1).</p>
       <h3>Backing off</h3><p>Under the bottom of the range twice in a row at the same weight means the weight is too heavy for now. You drop one step and rebuild.</p>
       <h3>Stalls</h3><p>No new best estimated 1RM in four or more sessions is flagged on the Today screen.</p>
+      <h3>Warm-ups</h3><p>Mark a warm-up set with the Warm-up key, or type <b>w</b> before its reps in notes (<code>reps w10 12 11</code>). Warm-ups never count towards your targets, totals, personal bests or sets per muscle. Before the first heavy lift of a workout the app offers a ramp of about 50% × 8 then 75% × 3, rounded to that machine's step.</p>
+      <h3>Rest and order</h3><p>The app records when you enter each set. Progress → Patterns compares the time between two sets at the same weight with how many reps you kept on the second one. It also shows how each lift does when it comes 1st, 2nd or later in a workout, measured against that lift's own average.</p>
       <h3>Estimated 1RM</h3><p>Epley formula: weight × (1 + reps ÷ 30). It lets 26×4 and 22×10 be compared. It's a guide, and less accurate past about 12 reps.</p></section>`;
 
   const vImport = () => {
@@ -1213,7 +1308,7 @@ if (typeof module !== 'undefined') module.exports = Core;
     } else if (sh.kind === 'day') {
       body = `<div class="sheet-title">Workout type</div>${[...new Set([...prof().routine.map((d) => d.name), 'Push', 'Pull', 'Legs', 'Upper', 'Lower', 'Full body', 'Workout'])].map((n) => `<button class="lrow" data-act="setDay" data-n="${esc(n)}">${esc(n)}</button>`).join('')}`;
     } else if (sh.kind === 'summary') {
-      body = `<div class="sheet-title">Workout saved</div><div class="stats"><div><b>${sh.mins}</b><span>Minutes</span></div><div><b>${sh.sets}</b><span>Sets</span></div><div><b>${Math.round(sh.vol).toLocaleString()}</b><span>Volume (${prof().unit})</span></div></div>
+      body = `<div class="sheet-title">Workout saved</div><div class="stats"><div><b>${sh.mins}</b><span>Minutes</span></div><div><b>${sh.sets}</b><span>Sets${sh.wus ? ` (+${sh.wus} warm-up)` : ''}</span></div><div><b>${Math.round(sh.vol).toLocaleString()}</b><span>Volume (${prof().unit})</span></div></div>
         ${sh.prs.length ? `<div class="card-title">${icon('spark')} New bests</div>${sh.prs.map((p) => `<div class="insight good"><span class="dot"></span><span><b>${esc(p.name)}</b>: ${esc(p.text)}</span></div>`).join('')}` : '<p class="muted">No new bests this time. Consistency is what moves the numbers.</p>'}
         <button class="btn primary wide" data-act="closeSheet">Done</button>`;
     }
@@ -1228,7 +1323,7 @@ if (typeof module !== 'undefined') module.exports = Core;
       <div class="kp-grid">${['1', '2', '3'].map(k).join('')}<button class="k fn" data-act="key" data-k="del" aria-label="Delete">${icon('del')}</button>
       ${['4', '5', '6'].map(k).join('')}<button class="k next" data-act="key" data-k="next">Next set</button>
       ${['7', '8', '9'].map(k).join('')}
-      <button class="k fn" data-act="key" data-k="." ${ui.field === 'r' ? 'disabled' : ''}>.</button>${k('0')}<button class="k fn small" data-act="key" data-k="clear">Clear</button><button class="k done" data-act="key" data-k="done">Done</button></div></div>`;
+      ${ui.field === 'r' ? `<button class="k fn small ${/(^| )w\d*$/.test(e.r || '') ? 'on' : ''}" data-act="key" data-k="wu">Warm-up</button>` : '<button class="k fn" data-act="key" data-k=".">.</button>'}${k('0')}<button class="k fn small" data-act="key" data-k="clear">Clear</button><button class="k done" data-act="key" data-k="done">Done</button></div></div>`;
   };
   const k = (d) => `<button class="k" data-act="key" data-k="${d}">${d}</button>`;
   const toastHTML = () => ui.toast ? `<div class="toast"><span>${esc(ui.toast.text)}</span>${ui.toast.undo ? '<button data-act="undo">Undo</button>' : ''}</div>` : '';
@@ -1256,6 +1351,7 @@ if (typeof module !== 'undefined') module.exports = Core;
   const renderCard = (eid) => {
     const s = sessById(ui.sid); const i = s.entries.findIndex((e) => e.id === eid); const el = document.getElementById('e-' + eid);
     if (el && i >= 0) el.outerHTML = card(s, s.entries[i], i);
+    const ns = document.getElementById('nsets'); if (ns) ns.textContent = s.entries.reduce((a, e) => a + nWork(e), 0);
   };
   const renderRest = () => {
     const el = $('#rest'); if (!el) return;
@@ -1277,6 +1373,13 @@ if (typeof module !== 'undefined') module.exports = Core;
   // ------------------------------------------------------------------ actions
   const curSession = () => sessById(ui.sid);
   const curEntry = () => { const s = curSession(); return s && s.entries.find((e) => e.id === ui.editing); };
+  // record when each set was entered (only while the workout is live)
+  const stamp = (e, s) => {
+    s = s || curSession(); if (!s || s.end || !e) return;
+    const complete = (e.r || '').trim().split(/\s+/).filter((x) => /\d/.test(x)).length;
+    e.t = (e.t || []).slice(0, complete);
+    for (let i = 0; i < complete; i++) if (!e.t[i]) e.t[i] = now();
+  };
   const startRest = () => { ui.restEnd = now() + prof().rest * 1000; ui.restDone = 0; renderRest(); };
   const download = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); };
   const arm = (key) => { if (ui.armed === key) { ui.armed = null; return true; } ui.armed = key; setTimeout(() => { if (ui.armed === key) { ui.armed = null; render(); } }, 3500); render(); return false; };
@@ -1305,7 +1408,8 @@ if (typeof module !== 'undefined') module.exports = Core;
     setDay: (el) => { curSession().day = el.dataset.n; save(); ui.sheet = null; render(); },
     edit: (el) => {
       const s = curSession(); const e = s.entries.find((x) => x.id === el.dataset.eid); if (!e) return;
-      const was = ui.editing; ui.editing = e.id; ui.field = el.dataset.f; ui.fresh = ui.field === 'w' && !!e.wAuto && !!e.w;
+      const was = ui.editing; if (was && was !== e.id) stamp(s.entries.find((x) => x.id === was), s);
+      ui.editing = e.id; ui.field = el.dataset.f; ui.fresh = ui.field === 'w' && !!e.wAuto && !!e.w;
       if (was && was !== e.id) renderCard(was);
       renderCard(e.id); renderOverlay(); if (was !== e.id) scrollToCard(e.id);
     },
@@ -1314,19 +1418,39 @@ if (typeof module !== 'undefined') module.exports = Core;
       const e = curEntry(); if (!e) return; const kk = el.dataset.k; const f = ui.field;
       let t = e[f] || ''; vibrate(6);
       if (kk === 'done') {
-        const before = ui.editing; e[f] = t.trim(); ui.editing = null; save();
-        if (f === 'r' && e.r && !ui._restedFor) startRest();
+        const before = ui.editing; e[f] = t.trim(); ui.editing = null; stamp(e); save();
+        const lastTok = e.r.split(' ').pop() || '';
+        if (f === 'r' && e.r && !ui._restedFor && !lastTok.startsWith('w')) startRest();
         ui._restedFor = null; renderCard(before); renderOverlay(); return;
       }
-      if (kk === 'next') { if (t && !t.endsWith(' ')) t += ' '; ui.fresh = false; if (f === 'r') { startRest(); ui._restedFor = e.id; } }
+      if (kk === 'next') {
+        const lastTok = t.trim().split(' ').pop() || '';
+        if (t && !t.endsWith(' ')) t += ' '; ui.fresh = false;
+        if (f === 'r') { e.r = t; stamp(e); if (lastTok && !lastTok.startsWith('w')) startRest(); ui._restedFor = e.id; }
+      }
+      else if (kk === 'wu') {
+        // toggle warm-up on the set being typed, or on the next one if the last set is finished
+        const parts = t.split(' '); let last = parts.pop();
+        last = last.startsWith('w') ? last.slice(1) : 'w' + last;
+        parts.push(last); t = parts.join(' '); ui.fresh = false;
+      }
       else if (kk === 'del') { t = ui.fresh ? '' : t.replace(/\s+$/, '').slice(0, -1); ui.fresh = false; }
       else if (kk === 'clear') { t = ''; ui.fresh = false; }
+      else if (kk === '.' && f === 'r') return;
       else if (kk === '.') { if (ui.fresh) t = '0.'; else { const last = t.split(' ').pop(); if (!last.includes('.')) t += last ? '.' : '0.'; } ui.fresh = false; }
-      else { if (ui.fresh) t = ''; ui.fresh = false; const last = t.split(' ').pop(); if (f === 'r' && last.length >= 3) return; t += kk; ui._restedFor = null; }
-      e[f] = t; if (f === 'w') e.wAuto = false; save(); renderCard(e.id);
+      else { if (ui.fresh) t = ''; ui.fresh = false; const last = t.split(' ').pop().replace('w', ''); if (f === 'r' && last.length >= 3) return; t += kk; ui._restedFor = null; }
+      e[f] = t; if (f === 'w') e.wAuto = false;
+      if (f === 'r' && e.t) { const n = t.trim().split(/\s+/).filter((x) => /\d/.test(x)).length; e.t = e.t.slice(0, n); }
+      save(); renderCard(e.id);
       const h = $('#keypad .kp-info .muted'); if (h) h.textContent = h.textContent;
     },
     useTarget: (el) => { const s = curSession(); const e = s.entries.find((x) => x.id === el.dataset.eid); const sg = suggestFor(e.exId, s.id); if (sg.weight != null) { e.w = fmt(sg.weight); e.wAuto = true; save(); } ui.editing = e.id; ui.field = 'r'; ui.fresh = false; renderCard(e.id); renderOverlay(); },
+    addWarmup: (el) => {
+      const s = curSession(); const e = s.entries.find((x) => x.id === el.dataset.eid); const sg = suggestFor(e.exId, s.id);
+      const ramp = C.warmupRamp(sg.weight, sg.step);
+      e.w = [...ramp.map((x) => fmt(x.w)), fmt(sg.weight)].join(' '); e.r = ramp.map((x) => 'w' + x.r).join(' ') + ' '; e.wAuto = false;
+      ui.editing = e.id; ui.field = 'r'; ui.fresh = false; save(); renderCard(e.id); renderOverlay();
+    },
     entryMenu: (el) => { ui.sheet = { kind: 'entry', eid: el.dataset.eid }; renderOverlay(); },
     eMove: (el) => { const s = curSession(); const i = s.entries.findIndex((e) => e.id === ui.sheet.eid); const j = i + +el.dataset.d; [s.entries[i], s.entries[j]] = [s.entries[j], s.entries[i]]; save(); ui.sheet = null; render(); },
     eDel: () => { const s = curSession(); const i = s.entries.findIndex((e) => e.id === ui.sheet.eid); const [rm] = s.entries.splice(i, 1); save(); ui.sheet = null; if (ui.editing === rm.id) ui.editing = null; render(); toast(`Removed ${exById(rm.exId)?.name}`, () => { s.entries.splice(i, 0, rm); save(); render(); }); },
@@ -1361,6 +1485,7 @@ if (typeof module !== 'undefined') module.exports = Core;
     pmax: (el) => { const p = prof(); p.max = Math.max(p.min, Math.min(50, p.max + +el.dataset.d)); save(); render(); },
     psets: (el) => { const p = prof(); p.sets = Math.max(1, Math.min(8, p.sets + +el.dataset.d)); save(); render(); },
     prest: (el) => { const p = prof(); p.rest = Math.max(30, Math.min(600, p.rest + 15 * +el.dataset.d)); save(); render(); },
+    warmups: (el) => { prof().warmups = el.dataset.v === '1'; save(); render(); },
     unit: (el) => { prof().unit = el.dataset.u; save(); render(); },
     switchProfile: (el) => { db.cur = el.dataset.id; save(); ui.sheet = null; toast(`Now training: ${prof().name}`); go('today', {}, true); },
     addProfile: () => { const p = blankProfile(`Person ${db.profiles.length + 1}`); db.profiles.push(p); db.cur = p.id; save(); ui.sheet = null; go('settings', {}, true); toast('Added. Set their name and goal.'); },
@@ -1373,8 +1498,8 @@ if (typeof module !== 'undefined') module.exports = Core;
     rDel: (el) => { const d = prof().routine.find((x) => x.id === el.dataset.day); d.exIds.splice(+el.dataset.i, 1); save(); render(); },
     exportJSON: () => download(`liftnote-backup-${today()}.json`, JSON.stringify({ liftnote: 1, ...db }), 'application/json'),
     exportCSV: () => {
-      const rows = [['date', 'workout', 'exercise', 'muscle_group', 'set', 'weight', 'reps', 'est_1rm', 'date_estimated']];
-      mySessions().forEach((s) => s.entries.forEach((e) => C.setsOf(e).forEach((x, i) => rows.push([s.date, s.day, exById(e.exId)?.name, exById(e.exId)?.group, i + 1, x.w, x.r, C.round(C.e1rm(x.w, x.r), 1), s.est ? 'yes' : 'no']))));
+      const rows = [['date', 'workout', 'exercise', 'muscle_group', 'set', 'weight', 'reps', 'warm_up', 'est_1rm', 'seconds_since_previous_set', 'date_estimated']];
+      mySessions().forEach((s) => s.entries.forEach((e) => C.setsOf(e).forEach((x, i) => rows.push([s.date, s.day, exById(e.exId)?.name, exById(e.exId)?.group, i + 1, x.w, x.r, x.wu ? 'yes' : 'no', x.wu ? '' : C.round(C.e1rm(x.w, x.r), 1), e.t && e.t[i] && e.t[i - 1] ? Math.round((e.t[i] - e.t[i - 1]) / 1000) : '', s.est ? 'yes' : 'no']))));
       download(`liftnote-${prof().name.toLowerCase()}-${today()}.csv`, rows.map((r) => r.map((v) => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v).join(',')).join('\n'), 'text/csv');
     },
     wipe: () => { if (!arm('wipe')) return; localStorage.removeItem(STORE); db = load(); ui.stack = []; go('today', {}, true); toast('All data erased'); },
@@ -1461,7 +1586,7 @@ if (typeof module !== 'undefined') module.exports = Core;
   document.addEventListener('keydown', (ev) => {
     if (!ui.editing || ui.view !== 'workout' || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
     const map = { Backspace: 'del', Enter: 'done', ' ': 'next', Escape: 'done' };
-    const kk = /^[0-9.]$/.test(ev.key) ? ev.key : map[ev.key];
+    const kk = /^[0-9.]$/.test(ev.key) ? ev.key : ev.key === 'w' ? 'wu' : map[ev.key];
     if (kk) { ev.preventDefault(); A.key({ dataset: { k: kk } }); }
     if (ev.key === 'Tab') { ev.preventDefault(); A.kpField({ dataset: { f: ui.field === 'w' ? 'r' : 'w' } }); }
   });
